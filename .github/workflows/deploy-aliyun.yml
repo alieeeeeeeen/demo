@@ -1,0 +1,39 @@
+name: Deploy to Alibaba Cloud OSS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aliyun-oss-production
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run deploy:aliyun
+        env:
+          ALIYUN_OSS_REGION: ${{ vars.ALIYUN_OSS_REGION }}
+          ALIYUN_OSS_BUCKET: ${{ vars.ALIYUN_OSS_BUCKET }}
+          ALIYUN_OSS_ENDPOINT: ${{ vars.ALIYUN_OSS_ENDPOINT }}
+          ALIYUN_OSS_CNAME: ${{ vars.ALIYUN_OSS_CNAME }}
+          ALIYUN_OSS_SITE_URL: ${{ vars.ALIYUN_OSS_SITE_URL }}
+          ALIYUN_OSS_CONFIGURE_BUCKET: ${{ vars.ALIYUN_OSS_CONFIGURE_BUCKET }}
+          ALIYUN_OSS_PRUNE: ${{ vars.ALIYUN_OSS_PRUNE }}
+          ALIYUN_ACCESS_KEY_ID: ${{ secrets.ALIYUN_ACCESS_KEY_ID }}
+          ALIYUN_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_ACCESS_KEY_SECRET }}
+          ALIYUN_STS_TOKEN: ${{ secrets.ALIYUN_STS_TOKEN }}

@@ -1,0 +1,27 @@
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "oss:ListObjects", 
+        "oss:PutObject",
+        "oss:DeleteObject"
+      ],
+      "Resource": [
+        "acs:oss:*:*:YOUR_BUCKET_NAME",
+        "acs:oss:*:*:YOUR_BUCKET_NAME/*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "oss:GetBucketWebsite",
+        "oss:PutBucketWebsite",
+        "oss:GetBucketAcl",
+        "oss:PutBucketAcl"
+      ],
+      "Resource": "acs:oss:*:*:YOUR_BUCKET_NAME"
+    }
+  ]
+}
