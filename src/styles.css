@@ -649,9 +649,11 @@ body {
 }
 
 .gallery-page {
+  align-self: stretch;
   width: 100%;
   max-width: none;
   min-height: 100svh;
+  margin: 0;
   padding: 24px clamp(24px, 4vw, 72px) 20px;
   overflow: hidden;
   color: #465251;
@@ -678,7 +680,6 @@ body {
   width: 82vw;
   height: 34vh;
   border-radius: 0;
-  filter: blur(12px);
   background:
     radial-gradient(ellipse at 12% 58%, rgba(255, 255, 255, 0.96) 0 13%, transparent 33%),
     radial-gradient(ellipse at 34% 44%, rgba(255, 255, 255, 0.82) 0 16%, transparent 38%),
@@ -730,15 +731,19 @@ body {
 }
 
 .focus-backdrop {
-  z-index: -1;
+  z-index: 20;
+  contain: strict;
+  transform: translateZ(0);
+  will-change: opacity;
   background:
     radial-gradient(ellipse 34% 18% at 78% 18%, rgba(255, 255, 255, 0.96) 0 38%, transparent 72%),
-    radial-gradient(ellipse 42% 23% at 94% 35%, rgba(201, 214, 211) 0 14%, rgba(231, 237, 234, 0.78) 38%, transparent 72%),
+    radial-gradient(ellipse 42% 23% at 94% 35%, rgba(201, 214, 211, 0.78) 0 14%, rgba(231, 237, 234, 0.9) 38%, transparent 72%),
     radial-gradient(ellipse 36% 20% at 70% 49%, rgba(255, 255, 255, 0.94) 0 34%, transparent 74%),
-    radial-gradient(ellipse 48% 26% at 91% 68%, rgba(202, 216, 212, 0.5) 0 20%, rgba(245, 247, 244, 0.86) 52%, transparent 78%),
+    radial-gradient(ellipse 48% 26% at 91% 68%, rgba(202, 216, 212, 0.72) 0 20%, rgba(245, 247, 244, 0.94) 52%, transparent 78%),
     radial-gradient(ellipse 38% 20% at 68% 82%, rgba(255, 255, 255, 0.92) 0 36%, transparent 76%),
-    linear-gradient(90deg, rgba(245, 247, 244, 0.04) 0%, rgba(235, 241, 238, 0.28) 54%, rgba(238, 243, 240, 0.74) 100%);
+    rgba(237, 241, 239, 0.94);
   transition: opacity 680ms ease;
+  pointer-events: none;
 }
 
 .focus-backdrop::before,
@@ -747,9 +752,9 @@ body {
   right: -8%;
   width: 66%;
   height: 48%;
-  filter: blur(10px);
   content: "";
   pointer-events: none;
+  will-change: transform;
 }
 
 .focus-backdrop::before {
@@ -772,6 +777,8 @@ body {
 
 .gallery-page.has-selection .focus-backdrop {
   opacity: 1;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 @keyframes selected-cloud-upper {
@@ -843,11 +850,12 @@ body {
   display: grid;
   flex: 1;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: clamp(12px, 2vw, 34px);
+  gap: 0;
+  width: 100vw;
   min-height: 590px;
-  padding: 8px 1vw 0;
+  margin-left: calc(50% - 50vw);
+  padding: 8px 0 0;
   overflow: visible;
-  transition: grid-template-columns 720ms cubic-bezier(0.2, 0.72, 0.2, 1);
 }
 
 .character-slot,
@@ -857,9 +865,22 @@ body {
   opacity: 1;
   outline: none;
   transform: none;
-  transition:
-    opacity 360ms ease,
-    transform 720ms cubic-bezier(0.2, 0.72, 0.2, 1);
+}
+
+.character-slot:nth-child(1) {
+  grid-column: 1;
+}
+
+.character-slot:nth-child(2) {
+  grid-column: 2;
+}
+
+.character-slot:nth-child(3) {
+  grid-column: 3;
+}
+
+.character-slot:nth-child(4) {
+  grid-column: 4;
 }
 
 .character-slot:focus-visible {
@@ -939,7 +960,7 @@ body {
 .character-image.is-sequence-frame {
   z-index: 2;
   opacity: 0;
-  animation: sequence-frame var(--playback-duration) steps(1, end) infinite;
+  animation: sequence-frame var(--playback-duration) steps(1, end) 1 forwards;
 }
 
 @keyframes sequence-frame {
@@ -959,6 +980,17 @@ body {
 .character-image.is-previous {
   opacity: 0;
   animation: none;
+}
+
+.character-image.is-sequence-frame.is-final-frame {
+  animation-name: sequence-final-frame;
+}
+
+@keyframes sequence-final-frame {
+  0%,
+  100% {
+    opacity: 1;
+  }
 }
 
 .card-shade {
@@ -1043,53 +1075,55 @@ body {
   }
 }
 
-.character-grid.has-active {
-  grid-template-columns: minmax(460px, 56%) 1fr;
-  gap: 0;
+.character-overlay {
+  position: fixed;
+  top: 112px;
+  bottom: 24px;
+  left: 0;
+  z-index: 30;
+  width: min(56vw, 760px);
+  min-height: 0;
 }
 
-.character-grid.has-active .character-slot:not(.is-active) {
+.character-overlay.is-exiting {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 480ms ease;
+}
+
+.character-overlay.is-preparing .frame-stack {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.character-overlay.is-preparing .frame-stack::after {
   display: none;
 }
 
-.character-grid.has-active .character-slot.is-active {
-  grid-column: 1;
-  width: min(100%, 760px);
-  min-height: min(74vh, 780px);
-  justify-self: start;
+.character-overlay.is-preparing .character-image {
+  filter: none;
+  mix-blend-mode: normal;
 }
 
-.character-grid.has-active .character-card {
-  min-height: min(74vh, 780px);
+.character-overlay .character-card {
+  height: 100%;
+  min-height: 0;
 }
 
-.character-grid.has-active .character-slot.is-active,
-.character-grid.has-active .character-slot.is-active * {
+.character-overlay,
+.character-overlay * {
   border: 0;
   outline: 0;
   box-shadow: none;
 }
 
-.character-grid.has-active .frame-stack {
+.character-overlay .frame-stack {
   right: -2%;
   left: -5%;
 }
 
-.character-grid.has-active .character-image {
-  filter: saturate(0.86) contrast(0.96) brightness(1.02);
-}
-
 .has-selection .intro {
   opacity: 0.68;
-}
-
-.has-selection .mist-right {
-  right: -10%;
-  bottom: -4%;
-  width: 72vw;
-  height: 72vh;
-  opacity: 0.94;
-  filter: blur(9px);
 }
 
 .has-selection .instruction span {
@@ -1126,15 +1160,12 @@ body {
   }
 
   .character-grid {
-    grid-template-columns: repeat(4, minmax(270px, 1fr));
-    overflow-x: auto;
-    padding-right: 28px;
-    scrollbar-color: #9ca8a4 rgba(102, 118, 113, 0.08);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
-  .character-grid.has-active {
-    grid-template-columns: minmax(430px, 68%) 1fr;
-    overflow: visible;
+  .character-overlay {
+    top: 104px;
+    width: 68vw;
   }
 }
 
@@ -1154,8 +1185,16 @@ body {
 
   .character-grid {
     grid-template-columns: repeat(4, minmax(82vw, 1fr));
+    width: 100%;
     min-height: min(67vh, 610px);
+    margin-left: 0;
     padding-right: 18px;
+    overflow-x: auto;
+    scrollbar-color: #9ca8a4 rgba(102, 118, 113, 0.08);
+  }
+
+  .character-slot:nth-child(n) {
+    grid-column: auto;
   }
 
   .character-slot,
@@ -1164,13 +1203,9 @@ body {
     min-height: min(67vh, 610px);
   }
 
-  .character-grid.has-active {
-    grid-template-columns: minmax(0, 92vw);
-  }
-
-  .character-grid.has-active .character-slot.is-active,
-  .character-grid.has-active .character-card {
-    width: 100%;
+  .character-overlay,
+  .character-overlay .character-card {
+    width: 92vw;
     min-height: min(72vh, 680px);
   }
 
