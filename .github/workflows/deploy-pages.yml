@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [feat1]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,7 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - uses: actions/configure-pages@v5
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
