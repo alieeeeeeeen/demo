@@ -1,58 +1,52 @@
 import {
   memo,
-  startTransition,
   useCallback,
   useEffect,
   useRef,
-  useState,
 } from "react";
 
-const FRAME_COUNT = 6;
-const PLAYBACK_OFFSETS = [0, 1, 3, 5];
-const FRAME_INTERVAL = 90;
-const PLAYBACK_DURATION = PLAYBACK_OFFSETS.length * FRAME_INTERVAL;
-const EXIT_DURATION = 480;
-const FRAME_SOURCES = Array.from(
-  { length: FRAME_COUNT },
-  (_, index) =>
-    `${import.meta.env.BASE_URL}frames/frame-${String(index + 1).padStart(2, "0")}.webp`,
+const PLAYBACK_OFFSETS = [0, 1];
+const PLAYBACK_FPS = 60;
+const PLAYBACK_DURATION = 800;
+const PLAYBACK_FRAME_COUNT = Math.round(
+  (PLAYBACK_DURATION / 1000) * PLAYBACK_FPS,
 );
+const TRANSITION_START_INDEX = 34;
+const TRANSITION_FRAME_COUNT = 10;
+const CANVAS_WIDTH = 958;
+const CANVAS_HEIGHT = 1220;
+const EXIT_DURATION = 480;
+const BACKGROUND_SOURCE = `${import.meta.env.BASE_URL}img/bg.png`;
+const CARD_IMAGE_SOURCE = `${import.meta.env.BASE_URL}img/one.jpg`;
+const FRAME_SOURCES = [
+  `${import.meta.env.BASE_URL}img/frame-01.png`,
+  `${import.meta.env.BASE_URL}img/frame-02.png`,
+];
 const decodedFrameCache = new Map();
+let composedFramesPromise = null;
 
 const CHARACTERS = [
   {
     name: "凌霄",
     title: "霜刃游侠",
     inscription: "剑起云深处",
-    posterFrame: 0,
-    direction: 1,
   },
   {
     name: "逐风",
     title: "青崖剑客",
     inscription: "风过不留痕",
-    posterFrame: 2,
-    direction: 1,
   },
   {
     name: "沧澜",
     title: "云海执剑",
     inscription: "一刃照山河",
-    posterFrame: 3,
-    direction: -1,
   },
   {
     name: "归尘",
     title: "白衣行者",
     inscription: "归鞘听松声",
-    posterFrame: 5,
-    direction: -1,
   },
 ];
-
-function wrapFrame(index) {
-  return (index + FRAME_COUNT) % FRAME_COUNT;
-}
 
 function loadAndDecodeFrame(source) {
   const cachedFrame = decodedFrameCache.get(source);
@@ -84,50 +78,151 @@ function loadAndDecodeFrame(source) {
   return framePromise;
 }
 
-function useFramePreparation(sources) {
-  const [error, setError] = useState("");
-  const mountedRef = useRef(false);
+function createCanvasSurface() {
+  const canvas =
+    typeof OffscreenCanvas === "function"
+      ? new OffscreenCanvas(CANVAS_WIDTH, CANVAS_HEIGHT)
+      : document.createElement("canvas");
+  canvas.width = CANVAS_WIDTH;
+  canvas.height = CANVAS_HEIGHT;
+  return canvas;
+}
 
-  const prepare = useCallback((frameIndexes) => {
-    const frameSources = frameIndexes.map((frameIndex) => sources[frameIndex]);
-    const preparationPromise = Promise.all(frameSources.map(loadAndDecodeFrame));
-    return preparationPromise.catch((loadError) => {
-      if (mountedRef.current) {
-        setError(loadError.message);
-      }
-      throw loadError;
-    });
-  }, [sources]);
+function removeConnectedWhiteBackground(image) {
+  const canvas = createCanvasSurface();
+  const context = canvas.getContext("2d", { alpha: true, willReadFrequently: true });
+  context.drawImage(image, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  const imageData = context.getImageData(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  const { data } = imageData;
+  const visited = new Uint8Array(CANVAS_WIDTH * CANVAS_HEIGHT);
+  const queue = new Uint32Array(CANVAS_WIDTH * CANVAS_HEIGHT);
+  let queueStart = 0;
+  let queueEnd = 0;
+
+  const enqueueWhitePixel = (pixelIndex) => {
+    if (visited[pixelIndex]) {
+      return;
+    }
+
+    const dataIndex = pixelIndex * 4;
+    const isNearWhite =
+      data[dataIndex] >= 238 &&
+      data[dataIndex + 1] >= 238 &&
+      data[dataIndex + 2] >= 238;
+    if (!isNearWhite) {
+      return;
+    }
+
+    visited[pixelIndex] = 1;
+    queue[queueEnd] = pixelIndex;
+    queueEnd += 1;
+  };
+
+  for (let x = 0; x < CANVAS_WIDTH; x += 1) {
+    enqueueWhitePixel(x);
+    enqueueWhitePixel((CANVAS_HEIGHT - 1) * CANVAS_WIDTH + x);
+  }
+  for (let y = 0; y < CANVAS_HEIGHT; y += 1) {
+    enqueueWhitePixel(y * CANVAS_WIDTH);
+    enqueueWhitePixel(y * CANVAS_WIDTH + CANVAS_WIDTH - 1);
+  }
+
+  while (queueStart < queueEnd) {
+    const pixelIndex = queue[queueStart];
+    queueStart += 1;
+    data[pixelIndex * 4 + 3] = 0;
+
+    const x = pixelIndex % CANVAS_WIDTH;
+    const y = Math.floor(pixelIndex / CANVAS_WIDTH);
+    if (x > 0) enqueueWhitePixel(pixelIndex - 1);
+    if (x < CANVAS_WIDTH - 1) enqueueWhitePixel(pixelIndex + 1);
+    if (y > 0) enqueueWhitePixel(pixelIndex - CANVAS_WIDTH);
+    if (y < CANVAS_HEIGHT - 1) enqueueWhitePixel(pixelIndex + CANVAS_WIDTH);
+  }
+
+  context.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+function composeFrame(image) {
+  return removeConnectedWhiteBackground(image);
+}
+
+function composeTransitionFrames(firstFrame, secondFrame) {
+  return Array.from({ length: TRANSITION_FRAME_COUNT }, (_, index) => {
+    const canvas = createCanvasSurface();
+    const context = canvas.getContext("2d", { alpha: true });
+    const progress = (index + 1) / (TRANSITION_FRAME_COUNT + 1);
+    const easedProgress = (1 - Math.cos(Math.PI * progress)) / 2;
+
+    context.drawImage(firstFrame, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    context.globalAlpha = easedProgress;
+    context.drawImage(secondFrame, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    context.globalAlpha = 1;
+    return canvas;
+  });
+}
+
+function prepareComposedFrames() {
+  if (!composedFramesPromise) {
+    composedFramesPromise = Promise.all(FRAME_SOURCES.map(loadAndDecodeFrame))
+      .then((images) => {
+        const [firstFrame, secondFrame] = images.map(composeFrame);
+        return [
+          firstFrame,
+          ...composeTransitionFrames(firstFrame, secondFrame),
+          secondFrame,
+        ];
+      })
+      .catch((error) => {
+        composedFramesPromise = null;
+        throw error;
+      });
+  }
+
+  return composedFramesPromise;
+}
+
+function useImageCache() {
+  const prepare = useCallback(() => {
+    return prepareComposedFrames();
+  }, []);
 
   useEffect(() => {
-    mountedRef.current = true;
+    const warmCache = () => prepare().catch(() => {});
+    let warmupId;
+
+    if ("requestIdleCallback" in window) {
+      warmupId = window.requestIdleCallback(warmCache, { timeout: 1500 });
+    } else {
+      warmupId = window.setTimeout(warmCache, 500);
+    }
 
     return () => {
-      mountedRef.current = false;
+      if ("cancelIdleCallback" in window) {
+        window.cancelIdleCallback(warmupId);
+      } else {
+        window.clearTimeout(warmupId);
+      }
     };
   }, [prepare]);
 
-  return { error, prepare };
+  return prepare;
 }
 
 const CharacterCard = memo(function CharacterCard({
   character,
   index,
   playState,
-  frameIndex,
+  cardRef,
+  canvasRef,
+  useCanvas = false,
 }) {
-  const statusText =
-    playState === "loading"
-      ? "正在载入剑式"
-      : {
-          idle: "点击 · 入云观剑",
-          playing: "流云 · 演武中",
-          complete: "一式已毕",
-        }[playState];
-
   return (
     <div
       className={`character-card is-${playState}`}
+      ref={cardRef}
       style={{ "--playback-duration": `${PLAYBACK_DURATION}ms` }}
     >
       <div
@@ -135,18 +230,38 @@ const CharacterCard = memo(function CharacterCard({
         className="frame-stack"
         role="img"
       >
-        <img
-          alt=""
-          aria-hidden="true"
-          className="character-image is-current"
-          decoding="async"
-          draggable="false"
-          fetchPriority={playState === "idle" && index !== 0 ? "low" : "high"}
-          height="768"
-          loading={playState === "idle" && index !== 0 ? "lazy" : "eager"}
-          src={FRAME_SOURCES[frameIndex]}
-          width="576"
-        />
+        {!useCanvas && (
+          <img
+            alt=""
+            aria-hidden="true"
+            className="character-background"
+            decoding="async"
+            draggable="false"
+            src={BACKGROUND_SOURCE}
+          />
+        )}
+        {useCanvas ? (
+          <canvas
+            aria-hidden="true"
+            className="character-canvas"
+            height={CANVAS_HEIGHT}
+            ref={canvasRef}
+            width={CANVAS_WIDTH}
+          />
+        ) : (
+          <img
+            alt=""
+            aria-hidden="true"
+            className="character-image character-frame-first"
+            decoding="async"
+            draggable="false"
+            fetchPriority={playState === "idle" && index !== 0 ? "low" : "high"}
+            height="1220"
+            loading={playState === "idle" && index !== 0 ? "lazy" : "eager"}
+            src={CARD_IMAGE_SOURCE}
+            width="958"
+          />
+        )}
       </div>
 
       <div className="card-shade" />
@@ -161,21 +276,6 @@ const CharacterCard = memo(function CharacterCard({
           <h2>{character.name}</h2>
         </div>
         <p>{character.inscription}</p>
-      </div>
-
-      <div className="playback-status">
-        <div className="frame-dots" aria-hidden="true">
-          {PLAYBACK_OFFSETS.map((offset, dotIndex) => (
-            <i
-              className={
-                playState === "idle" && dotIndex === 0 ? "is-current" : ""
-              }
-              key={offset}
-              style={{ animationDelay: `${dotIndex * FRAME_INTERVAL}ms` }}
-            />
-          ))}
-        </div>
-        <span>{statusText}</span>
       </div>
     </div>
   );
@@ -203,14 +303,13 @@ const CharacterStand = memo(function CharacterStand({
       className="character-slot"
       onClick={(event) => onActivate(index, event.currentTarget)}
       onKeyDown={handleKeyDown}
-      onFocus={() => onWarm(index)}
-      onPointerEnter={() => onWarm(index)}
+      onFocus={onWarm}
+      onPointerEnter={onWarm}
       role="button"
       tabIndex={0}
     >
       <CharacterCard
         character={character}
-        frameIndex={character.posterFrame}
         index={index}
         playState="idle"
       />
@@ -218,148 +317,122 @@ const CharacterStand = memo(function CharacterStand({
   );
 });
 
-function CharacterOverlay({
-  character,
-  index,
-  isExiting,
+const CharacterOverlay = memo(function CharacterOverlay({
+  backdropRef,
+  cardRef,
+  canvasRef,
+  overlayRef,
   onClose,
-  onPrepare,
 }) {
-  const [playState, setPlayState] = useState("loading");
-  const [showBackdrop, setShowBackdrop] = useState(false);
-  const animationFrameIdsRef = useRef([]);
-  const playbackTimerIdsRef = useRef([]);
-  const [currentFrame, setCurrentFrame] = useState(character.posterFrame);
-
-  useEffect(() => {
-    if (isExiting) {
-      return undefined;
-    }
-
-    let isCancelled = false;
-    const playbackFrames = PLAYBACK_OFFSETS.map((offset) =>
-      wrapFrame(character.posterFrame + offset * character.direction),
-    );
-
-    // Decode is a best-effort cache warm-up; never make an interaction wait for it.
-    onPrepare(playbackFrames).catch(() => {});
-
-    const firstFrameId = window.requestAnimationFrame(() => {
-      const secondFrameId = window.requestAnimationFrame(() => {
-        if (isCancelled) {
-          return;
-        }
-
-        setShowBackdrop(true);
-        setPlayState("playing");
-        playbackTimerIdsRef.current = playbackFrames.slice(1).map(
-          (frameIndex, frameOrder) =>
-            window.setTimeout(
-              () => setCurrentFrame(frameIndex),
-              (frameOrder + 1) * FRAME_INTERVAL,
-            ),
-        );
-        playbackTimerIdsRef.current.push(
-          window.setTimeout(
-            () => setPlayState("complete"),
-            PLAYBACK_DURATION,
-          ),
-        );
-        animationFrameIdsRef.current = [];
-      });
-      animationFrameIdsRef.current = [secondFrameId];
-    });
-    animationFrameIdsRef.current = [firstFrameId];
-
-    return () => {
-      isCancelled = true;
-      for (const frameId of animationFrameIdsRef.current) {
-        window.cancelAnimationFrame(frameId);
-      }
-      for (const timerId of playbackTimerIdsRef.current) {
-        window.clearTimeout(timerId);
-      }
-      animationFrameIdsRef.current = [];
-      playbackTimerIdsRef.current = [];
-    };
-  }, [
-    character.direction,
-    character.posterFrame,
-    isExiting,
-    onPrepare,
-  ]);
-
+  const character = CHARACTERS[0];
   return (
     <>
-      {showBackdrop && !isExiting && (
-        <div
-          aria-label="点击云景关闭演武"
-          className="focus-backdrop is-visible"
-          onClick={onClose}
-          role="button"
-          tabIndex={0}
-        />
-      )}
+      <div
+        aria-label="点击云景关闭演武"
+        className="focus-backdrop"
+        hidden
+        onClick={onClose}
+        ref={backdropRef}
+        role="button"
+        tabIndex={0}
+      />
       <article
         aria-label={`${character.name}演武弹层`}
-        className={`character-overlay ${
-          isExiting ? "is-exiting" : ""
-        } ${playState === "idle" || playState === "loading" ? "is-preparing" : ""}`}
+        className="character-overlay is-preparing"
+        hidden
         onClick={(event) => event.stopPropagation()}
+        ref={overlayRef}
       >
         <CharacterCard
+          cardRef={cardRef}
+          canvasRef={canvasRef}
           character={character}
-          frameIndex={currentFrame}
-          index={index}
-          playState={playState}
+          index={0}
+          playState="loading"
+          useCanvas
         />
       </article>
     </>
   );
-}
+});
 
 function App() {
-  const { error, prepare } = useFramePreparation(FRAME_SOURCES);
-  const [activeIndex, setActiveIndex] = useState(null);
-  const [exitingIndex, setExitingIndex] = useState(null);
+  const prepare = useImageCache();
   const activeIndexRef = useRef(null);
-  const exitingIndexRef = useRef(null);
   const activatingSlotRef = useRef(null);
-  const activationFrameRef = useRef(null);
-  const activationTimerRef = useRef(null);
+  const animationFrameIdsRef = useRef([]);
+  const backdropRef = useRef(null);
+  const canvasRef = useRef(null);
+  const overlayCardRef = useRef(null);
+  const overlayRef = useRef(null);
   const exitTimerRef = useRef(null);
-  activeIndexRef.current = activeIndex;
-  exitingIndexRef.current = exitingIndex;
 
-  const clearPendingActivation = useCallback(() => {
-    if (activationFrameRef.current !== null) {
-      window.cancelAnimationFrame(activationFrameRef.current);
+  const clearAnimationFrames = useCallback(() => {
+    for (const frameId of animationFrameIdsRef.current) {
+      window.cancelAnimationFrame(frameId);
     }
-    if (activationTimerRef.current !== null) {
-      window.clearTimeout(activationTimerRef.current);
-    }
+    animationFrameIdsRef.current = [];
+  }, []);
+
+  const clearActivatingSlot = useCallback(() => {
     if (activatingSlotRef.current) {
       activatingSlotRef.current.classList.remove("is-activating");
       activatingSlotRef.current.removeAttribute("aria-busy");
       activatingSlotRef.current.style.removeProperty("opacity");
     }
     activatingSlotRef.current = null;
-    activationFrameRef.current = null;
-    activationTimerRef.current = null;
   }, []);
 
-  const warmStand = useCallback((index) => {
-    const character = CHARACTERS[index];
-    const frameIndexes = PLAYBACK_OFFSETS.map((offset) =>
-      wrapFrame(character.posterFrame + offset * character.direction),
-    );
-    prepare(frameIndexes).catch(() => {});
+  const warmStand = useCallback(() => {
+    prepare().catch(() => {});
   }, [prepare]);
+
+  const drawCanvasFrame = useCallback((context, frame) => {
+    context.globalCompositeOperation = "copy";
+    context.drawImage(frame, 0, 0, context.canvas.width, context.canvas.height);
+  }, []);
+
+  const playCanvasSequence = useCallback((frames) => {
+    const canvas = canvasRef.current;
+    const context = canvas.getContext("2d", { alpha: true });
+    const frameDuration = 1000 / PLAYBACK_FPS;
+    const startedAt = performance.now();
+    let lastDrawnImage = 0;
+
+    const render = (timestamp) => {
+      const frameIndex = Math.min(
+        Math.floor((timestamp - startedAt) / frameDuration),
+        PLAYBACK_FRAME_COUNT - 1,
+      );
+
+      const transitionEndIndex =
+        TRANSITION_START_INDEX + TRANSITION_FRAME_COUNT;
+      const imageIndex =
+        frameIndex < TRANSITION_START_INDEX
+          ? 0
+          : frameIndex < transitionEndIndex
+            ? frameIndex - TRANSITION_START_INDEX + 1
+            : frames.length - 1;
+      if (imageIndex !== lastDrawnImage) {
+        drawCanvasFrame(context, frames[imageIndex]);
+        lastDrawnImage = imageIndex;
+      }
+
+      if (frameIndex < PLAYBACK_FRAME_COUNT - 1) {
+        animationFrameIdsRef.current = [window.requestAnimationFrame(render)];
+        return;
+      }
+
+      overlayCardRef.current.className = "character-card is-complete";
+      animationFrameIdsRef.current = [];
+    };
+
+    animationFrameIdsRef.current = [window.requestAnimationFrame(render)];
+  }, [drawCanvasFrame]);
 
   const activateStand = useCallback((index, slot) => {
     if (
       activeIndexRef.current !== null ||
-      exitingIndexRef.current !== null ||
       activatingSlotRef.current
     ) {
       return;
@@ -370,43 +443,79 @@ function App() {
     slot.setAttribute("aria-busy", "true");
     slot.style.opacity = "0.84";
     activeIndexRef.current = index;
-    activationFrameRef.current = window.requestAnimationFrame(() => {
-      activationTimerRef.current = window.setTimeout(() => {
-        clearPendingActivation();
-        startTransition(() => setActiveIndex(index));
-      }, 0);
-    });
-  }, [clearPendingActivation]);
+    const character = CHARACTERS[index];
+    const overlay = overlayRef.current;
+    const card = overlayCardRef.current;
+    const backdrop = backdropRef.current;
 
-  const deactivateStand = useCallback((index) => {
-    if (activeIndexRef.current === index && exitingIndexRef.current === null) {
-      exitingIndexRef.current = index;
-      setExitingIndex(index);
+    overlay.setAttribute("aria-label", `${character.name}演武弹层`);
+    overlay.querySelector(".frame-stack").setAttribute(
+      "aria-label",
+      `${character.name}角色立绘`,
+    );
+    overlay.querySelector(".character-title span").textContent = character.title;
+    overlay.querySelector(".character-title h2").textContent = character.name;
+    overlay.querySelector(".character-copy p").textContent = character.inscription;
+    overlay.querySelector(".card-index strong").textContent = String(
+      index + 1,
+    ).padStart(2, "0");
+
+    card.className = "character-card is-loading";
+    overlay.className = "character-overlay is-preparing";
+    overlay.hidden = false;
+    backdrop.hidden = false;
+
+    prepare()
+      .then((frames) => {
+        const context = canvasRef.current.getContext("2d", { alpha: true });
+        drawCanvasFrame(context, frames[0]);
+        const firstFrameId = window.requestAnimationFrame(() => {
+          const secondFrameId = window.requestAnimationFrame(() => {
+            clearActivatingSlot();
+            overlay.classList.remove("is-preparing");
+            backdrop.classList.add("is-visible");
+            card.className = "character-card is-playing";
+            playCanvasSequence(frames);
+          });
+          animationFrameIdsRef.current = [secondFrameId];
+        });
+        animationFrameIdsRef.current = [firstFrameId];
+      })
+      .catch(() => {
+        clearActivatingSlot();
+        activeIndexRef.current = null;
+        overlay.hidden = true;
+        backdrop.hidden = true;
+      });
+  }, [clearActivatingSlot, drawCanvasFrame, playCanvasSequence, prepare]);
+
+  const deactivateStand = useCallback(() => {
+    if (activeIndexRef.current === null || exitTimerRef.current !== null) {
+      return;
     }
-  }, []);
 
-  useEffect(() => clearPendingActivation, [clearPendingActivation]);
-
-  useEffect(() => {
-    if (exitingIndex === null) {
-      return undefined;
-    }
-
+    clearAnimationFrames();
+    clearActivatingSlot();
+    backdropRef.current.classList.remove("is-visible");
+    backdropRef.current.hidden = true;
+    overlayRef.current.classList.add("is-exiting");
     exitTimerRef.current = window.setTimeout(() => {
+      overlayRef.current.hidden = true;
+      overlayRef.current.className = "character-overlay is-preparing";
+      overlayCardRef.current.className = "character-card is-loading";
       activeIndexRef.current = null;
-      exitingIndexRef.current = null;
-      setActiveIndex(null);
-      setExitingIndex(null);
       exitTimerRef.current = null;
     }, EXIT_DURATION);
+  }, [clearActivatingSlot, clearAnimationFrames]);
 
+  useEffect(() => {
     return () => {
+      clearAnimationFrames();
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
-        exitTimerRef.current = null;
       }
     };
-  }, [exitingIndex]);
+  }, [clearAnimationFrames]);
 
   return (
     <main className="gallery-page">
@@ -414,22 +523,9 @@ function App() {
       <div className="mist mist-right" />
 
       <header className="gallery-header">
-        <div className="brand">
-          <span className="brand-seal">影</span>
-          <div>
-            <strong>剑影录</strong>
-            <small>TALES OF THE SWORD</small>
-          </div>
-        </div>
-
-        <div className="intro">
-          <span>四方剑客 · 一念入画</span>
-          <h1>择一人，观一式</h1>
-        </div>
 
         <div className="instruction">
-          <i />
-          <span>点击角色展位<br />播放一次剑式</span>
+          <h2>鬼灭</h2>
         </div>
       </header>
 
@@ -448,15 +544,13 @@ function App() {
         ))}
       </section>
 
-      {activeIndex !== null && (
-        <CharacterOverlay
-          character={CHARACTERS[activeIndex]}
-          index={activeIndex}
-          isExiting={exitingIndex === activeIndex}
-          onClose={() => deactivateStand(activeIndex)}
-          onPrepare={prepare}
-        />
-      )}
+      <CharacterOverlay
+        backdropRef={backdropRef}
+        canvasRef={canvasRef}
+        cardRef={overlayCardRef}
+        onClose={deactivateStand}
+        overlayRef={overlayRef}
+      />
 
       <footer className="gallery-footer">
         <span>SCROLL TO EXPLORE</span>
@@ -468,11 +562,6 @@ function App() {
         <span>FRAME SEQUENCE · 04</span>
       </footer>
 
-      {error && (
-        <div className="frame-error" role="alert">
-          动画帧加载失败，静态角色仍可浏览：{error}
-        </div>
-      )}
     </main>
   );
 }

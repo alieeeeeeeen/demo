@@ -11,9 +11,12 @@
     <link
       rel="preload"
       as="image"
-      href="./frames/frame-01.webp"
+      href="/img/one.jpg"
       fetchpriority="high"
     />
+    <link rel="preload" as="image" href="/img/frame-01.png" />
+    <link rel="preload" as="image" href="/img/bg.png" fetchpriority="high" />
+    <link rel="preload" as="image" href="/img/frame-02.png" />
     <style>
       html,
       body {
@@ -73,7 +76,9 @@
       }
 
       .boot-card:first-child {
-        background: transparent url("/frames/frame-01.webp") center / cover;
+        background:
+          transparent url("/img/frame-01.png") center / contain no-repeat,
+          transparent url("/img/bg.png") center / cover;
         -webkit-mask-image: linear-gradient(to bottom, transparent, #000 8%, #000 78%, transparent);
         mask-image: linear-gradient(to bottom, transparent, #000 8%, #000 78%, transparent);
       }
